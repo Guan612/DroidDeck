@@ -386,7 +386,8 @@ private fun RifeModelRow(npu: NpuState) {
     val appContext = LocalContext.current.applicationContext
     val state by NpuFgGraph.state.collectAsState()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { NpuFgGraph.revalidate(appContext) } }
-    val installed by produceState(false, state) {
+    var installedVersion by remember { mutableIntStateOf(0) }
+    val installed by produceState(false, state, installedVersion) {
         value = withContext(Dispatchers.IO) { NpuFgGraph.modelInstalled(appContext) }
     }
     val canFetch = npu == NpuState.READY
@@ -408,7 +409,9 @@ private fun RifeModelRow(npu: NpuState) {
                     ) { NpuFgGraph.ensure(appContext) }
                 }
                 if (installed) {
-                    SecondaryButton(stringResource(R.string.common_delete), compact = true) { NpuFgGraph.delete(appContext) }
+                    SecondaryButton(stringResource(R.string.common_delete), compact = true) {
+                        if (NpuFgGraph.delete(appContext)) installedVersion++
+                    }
                 }
             }
         }

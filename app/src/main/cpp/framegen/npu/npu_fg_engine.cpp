@@ -161,9 +161,25 @@ struct Engine {
     pthread_t execThread{};
     bool execStarted = false;
     pthread_mutex_t execMu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_cond_t execCv = PTHREAD_COND_INITIALIZER;
+    pthread_cond_t execCv{};
+    clockid_t execClock = CLOCK_REALTIME;
     bool execQuit = false, execRequest = false, execDone = false, execOk = false, execHung = false;
     double execMs = 0;
+
+    Engine() {
+        pthread_condattr_t attr;
+        if (pthread_condattr_init(&attr) == 0) {
+            if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0) execClock = CLOCK_MONOTONIC;
+            pthread_cond_init(&execCv, &attr);
+            pthread_condattr_destroy(&attr);
+        } else {
+            pthread_cond_init(&execCv, nullptr);
+        }
+    }
+
+    ~Engine() {
+        pthread_cond_destroy(&execCv);
+    }
 
     bool pairReady = false;
     int pairPrevSlot = 0;
@@ -637,7 +653,7 @@ struct Engine {
         execDone = false;
         pthread_cond_broadcast(&execCv);
         struct timespec ts{};
-        clock_gettime(CLOCK_REALTIME, &ts);
+        clock_gettime(execClock, &ts);
         ts.tv_nsec += (long)kExecTimeoutMs * 1000000L;
         if (ts.tv_nsec >= 1000000000L) {
             ts.tv_sec += ts.tv_nsec / 1000000000L;

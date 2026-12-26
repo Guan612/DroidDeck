@@ -28,6 +28,7 @@ object NpuFgGraph {
     }
 
     private val lock = Any()
+    private val stagingLock = Any()
     @Volatile private var busy = false
     @Volatile private var verifiedRuntime: String? = null
     @Volatile private var fallbackBusy = false
@@ -146,13 +147,16 @@ object NpuFgGraph {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun stageFile(src: File, dst: File, f: UpscaleComponent.DataFile): Boolean {
-        if (dst.isFile && dst.length() == f.size && sha256(dst) == f.sha256) {
+    private enum class StageResult { OK, SOURCE_INVALID, FAILED }
+
+    private fun stageFile(src: File, dst: File, f: UpscaleComponent.DataFile): StageResult {
+        if (dst.isFile && dst.length() == f.size && runCatching { sha256(dst) }.getOrNull() == f.sha256) {
             dst.setReadable(true, false)
             dst.setExecutable(true, false)
-            return true
+            return StageResult.OK
         }
-        if (!src.isFile || src.length() != f.size) return false
+        if (!src.isFile || src.length() != f.size) return StageResult.SOURCE_INVALID
+        if (runCatching { sha256(src) }.getOrNull() != f.sha256) return StageResult.SOURCE_INVALID
         dst.parentFile?.mkdirs()
         val part = File(dst.path + ".part")
         part.delete()
@@ -162,21 +166,21 @@ object NpuFgGraph {
         }.getOrDefault(false)
         if (!ok) {
             part.delete()
-            return false
+            return StageResult.FAILED
         }
         if (!part.renameTo(dst)) {
             part.delete()
-            return false
+            return StageResult.FAILED
         }
         dst.setReadable(true, false)
         dst.setExecutable(true, false)
-        return true
+        return StageResult.OK
     }
 
-    private fun stageRuntime(context: Context, arch: String): Boolean {
+    private fun stageRuntime(context: Context, arch: String): Boolean = synchronized(stagingLock) {
         if (markerValid(context, arch)) {
             verifiedRuntime = runtimeKey(context, arch)
-            return true
+            return@synchronized true
         }
         verifiedRuntime = null
         val srcRoot = UpscaleComponent.dataDir(context)
@@ -184,27 +188,31 @@ object NpuFgGraph {
         val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
         for (f in wanted) {
             val src = File(srcRoot, f.relative)
-            if (!stageFile(src, File(dstRoot, f.relative), f)) {
-                if (src.isFile) src.delete()
-                return false
+            if (stageFile(src, File(dstRoot, f.relative), f) != StageResult.OK) {
+                if (src.isFile && (src.length() != f.size || runCatching { sha256(src) }.getOrNull() != f.sha256)) {
+                    src.delete()
+                }
+                return@synchronized false
             }
         }
         writeMarker(context, arch)
         verifiedRuntime = runtimeKey(context, arch)
-        return true
+        true
     }
 
-    private fun verifyRuntime(context: Context, arch: String): Boolean {
-        if (runtimeVerified(context, arch)) return true
+    private fun verifyRuntime(context: Context, arch: String): Boolean = synchronized(stagingLock) {
+        if (runtimeVerified(context, arch)) return@synchronized true
         val dstRoot = runtimeDir(context)
         val wanted = UpscaleComponent.wantedFiles(setOf(UpscaleComponent.Group.NPU), arch)
         for (f in wanted) {
             val dst = File(dstRoot, f.relative)
-            if (!dst.isFile || dst.length() != f.size || sha256(dst) != f.sha256) return false
+            if (!dst.isFile || dst.length() != f.size || runCatching { sha256(dst) }.getOrNull() != f.sha256) {
+                return@synchronized false
+            }
         }
         writeMarker(context, arch)
         verifiedRuntime = runtimeKey(context, arch)
-        return true
+        true
     }
 
     private fun fallbackNeeded(context: Context, arch: String): Boolean =
@@ -245,9 +253,11 @@ object NpuFgGraph {
     fun revalidate(context: Context) {
         val app = context.applicationContext
         val a = arch(app)
-        if (a != null) {
-            if (!systemRuntime(app)) verifyRuntime(app, a)
-            else if (UpscaleComponent.filesReady(app, setOf(UpscaleComponent.Group.NPU))) stageRuntime(app, a)
+        synchronized(stagingLock) {
+            if (a != null) {
+                if (!systemRuntime(app)) verifyRuntime(app, a)
+                else if (UpscaleComponent.filesReady(app, setOf(UpscaleComponent.Group.NPU))) stageRuntime(app, a)
+            }
         }
         refresh(app)
     }
