@@ -318,6 +318,9 @@ run_gamescope() {
     [ "$child_status" -eq 0 ] || return "$child_status"
   else
     echo "== gamescope ended (status $compositor_status) before the Steam session reported an exit"
+    if [ -d "${DD_LAUNCH_DIR:-}" ]; then
+      printf '%s\n%s\n' "$compositor_status" "${dd_session_icd:-}" > "$DD_LAUNCH_DIR/gamescope-status.tmp" && mv -f "$DD_LAUNCH_DIR/gamescope-status.tmp" "$DD_LAUNCH_DIR/gamescope-status"
+    fi
     if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
     fi
@@ -500,6 +503,7 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
   fi
   unset dd_vkb_icd dd_vkb_missing
 fi
+dd_session_icd=${VK_DRIVER_FILES:-${VK_ICD_FILENAMES:-}}
 # Session snapshots: every Vulkan program loads the snapshot shim, which loads the session's driver
 # and can rebuild its objects after a restore. The Mali bridge keeps its state in the app instead.
 dd_shim_icd=/usr/local/lib/droiddeck-snapshot/vkshim_icd.json
@@ -1925,11 +1929,16 @@ case $mode in
             _dd_slept= _dd_sleep_from=
           fi
           [ -z "$_dd_slow" ] || return 0
+          [ "$_dd_game" = 1 ] || { _dd_loud=0; [ ! -e /tmp/.dd-zram.loud ] || rm -f /tmp/.dd-zram.loud; }
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
              ! dd_game_focused 1; then
             _dd_sleep_from=
             return 0
           fi
+          # The count also moves when a suspended session goes on. Steam then shows its top bar for some seconds, and held
+          # helpers could not take it away again.
+          { read -r _count < /tmp/.dd-zram.resume; } 2>/dev/null || :
+          [ "$_count" = "$_dd_resumed" ] || _dd_resumed=$_count _dd_sleep_from=
           [ -n "$_dd_sleep_from" ] || _dd_sleep_from=$SECONDS
           [ $((SECONDS - _dd_sleep_from)) -ge "${DD_STEAM_SLEEP_AFTER:-60}" ] || return 0
           # A move to storage must not be in one of them.
@@ -1945,10 +1954,14 @@ case $mode in
             _dd_sleep_from=
             return 0
           fi
-          # droiddeck-steam-compat: so much arrives for them that they would soon wake again. Try again in ten minutes.
+          # droiddeck-steam-compat: so much arrives for them that they would soon wake again. Wait a minute longer, and twice
+          # as long each time it happens again, up to ten minutes.
           if [ -e /tmp/.dd-zram.loud ]; then
             rm -f /tmp/.dd-zram.loud
-            _dd_sleep_from=$((SECONDS + 600 - ${DD_STEAM_SLEEP_AFTER:-60}))
+            _dd_loud=$((_dd_loud ? _dd_loud * 2 : 60))
+            [ "$_dd_loud" -le 600 ] || _dd_loud=600
+            _dd_sleep_from=$((SECONDS + _dd_loud - ${DD_STEAM_SLEEP_AFTER:-60}))
+            step "memory: too many messages for Steam's web helpers: next try in $_dd_loud s"
             return 0
           fi
           # droiddeck-steam-compat first stops what the client would keep sending them, and removes the file.
@@ -2066,7 +2079,7 @@ case $mode in
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
         _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
-        _dd_slept= _dd_sleep_from= _dd_quiet= _dd_held= _dd_held_at=0 _dd_slow=
+        _dd_slept= _dd_sleep_from= _dd_quiet= _dd_held= _dd_held_at=0 _dd_slow= _dd_loud=0 _dd_resumed=
         rm -f /tmp/.dd-zram.asleep /tmp/.dd-zram.loud /tmp/.dd-zram.quiet
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick

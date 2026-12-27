@@ -1590,6 +1590,8 @@
     <string name="proton_remove_body">設為使用此版本的遊戲須改用其他 Proton。</string>
     <string name="proton_install_now">立即安裝</string>
     <string name="proton_cancel_queued">取消排隊</string>
+    <string name="proton_auto_updates_title">自動更新 Proton</string>
+    <string name="proton_auto_updates_hint">新版本會在背景下載及安裝。關閉後可手動更新。</string>
     <string name="pckb_android">Android 鍵盤</string>
     <string name="pckb_hide">隱藏 ✕</string>
     <string name="pckb_size">畫面佔比</string>
@@ -4034,6 +4036,8 @@
     <string name="setup_adb_pair">無線偵錯</string>
     <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。子進程限制保持關閉。</string>
     <string name="setup_adb_pair_button">配對</string>
+    <string name="setup_adb_pair_paired_hint">已與 Android 無線偵錯配對。如果 DroidDeck 已從 Android 的已配對裝置中移除，請重新配對。</string>
+    <string name="setup_adb_pair_again_button">重新配對</string>
     <string name="epic_client_missing">未安裝</string>
     <string name="epic_client_open">開啟</string>
     <string name="epic_client_install">安裝</string>
@@ -4084,6 +4088,7 @@
     <string name="stores_itch_update_replaced">開發者已將此版本替換為 %1$s。要更新到該版本嗎？</string>
     <string name="xbox_filter_cloud">雲端</string>
     <string name="stores_xbox_cloud_settings">雲端設定</string>
+    <string name="xbox_cloud_settings_save_failed">無法儲存 Xbox Cloud 設定</string>
     <string name="integration_title">Steam 整合</string>
     <string name="integration_count">已開啟 %1$d/%2$d 項</string>
     <string name="integration_set_up">設定</string>

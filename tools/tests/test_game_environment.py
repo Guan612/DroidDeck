@@ -1933,6 +1933,98 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=dict(base, WINE_AUDIO_DRIVER=driver), text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.strip(), expected)
 
+    def test_live_audio_timing_file_applies_route_changes_and_respects_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            launch_dir = home / "session"
+            launch_dir.mkdir()
+            probe = home / "probe"
+            probe.write_text(
+                "#!" + sys.executable + "\nimport os\n"
+                "keys = ('AUDIO_DIRECT_MS', 'AUDIO_DIRECT_PERIOD_MS', 'BANNER_AUDIO_DIRECT_MS', "
+                "'BANNER_AUDIO_DIRECT_PERIOD_MS', 'PULSE_LATENCY_MSEC')\n"
+                "print(' '.join(f'{k}={os.environ[k]}' for k in keys if k in os.environ))\n"
+            )
+            probe.chmod(0o755)
+            timing = launch_dir / "audio-timing.json"
+            timing.write_text(json.dumps({
+                "version": 1,
+                "lowLatency": False,
+                "burstMs": 50,
+                "bufferMs": 100,
+                "env": {
+                    "AUDIO_DIRECT_PERIOD_MS": "20",
+                    "AUDIO_DIRECT_MS": "120",
+                    "PULSE_LATENCY_MSEC": "120",
+                    "UNRELATED": "ignored",
+                },
+            }))
+            base = {k: v for k, v in os.environ.items()
+                    if "AUDIO_DIRECT_" not in k and k != "PULSE_LATENCY_MSEC"}
+            base.update(HOME=tmp, DD_LAUNCH_DIR=str(launch_dir), STEAM_COMPAT_DATA_PATH="/compatdata/42")
+
+            # DirectAudio game receives live timing under both AUDIO_DIRECT_* and BANNER_AUDIO_DIRECT_* plus PULSE_LATENCY_MSEC.
+            da = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                env=dict(base, WINE_AUDIO_DRIVER="directaudio,pulse"),
+                                text=True, capture_output=True, check=True)
+            self.assertEqual(
+                da.stdout.strip(),
+                "AUDIO_DIRECT_MS=120 AUDIO_DIRECT_PERIOD_MS=20 BANNER_AUDIO_DIRECT_MS=120 "
+                "BANNER_AUDIO_DIRECT_PERIOD_MS=20 PULSE_LATENCY_MSEC=120",
+            )
+
+            # PulseAudio-only game (DirectAudio off) still receives PULSE_LATENCY_MSEC without BANNER_AUDIO_DIRECT_*.
+            timing.write_text(json.dumps({"version": 1, "env": {"PULSE_LATENCY_MSEC": "120"}}))
+            pa = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                text=True, capture_output=True, check=True)
+            self.assertEqual(pa.stdout.strip(), "PULSE_LATENCY_MSEC=120")
+
+            # Caller / Steam launch options override audio-timing.json.
+            caller = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                    env=dict(base, WINE_AUDIO_DRIVER="pulse", PULSE_LATENCY_MSEC="90"),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(caller.stdout.strip(), "PULSE_LATENCY_MSEC=90")
+
+            # Per-game / shared game-environment.json overrides audio-timing.json across all launch verbs.
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({
+                "version": 1,
+                "shared": {"AUDIO_DIRECT_MS": "75"},
+                "games": {"42": {"PULSE_LATENCY_MSEC": "80"}},
+            }))
+            for verb in ("waitforexitandrun", "run", "runinprefix"):
+                profile = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), verb],
+                                         env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                         text=True, capture_output=True, check=True)
+                self.assertEqual(profile.stdout.strip(), "AUDIO_DIRECT_MS=75 PULSE_LATENCY_MSEC=80", verb)
+            config.unlink()
+
+            # Desktop programs (DROIDDECK_DESKTOP_PROGRAM) skip automatic audio timing while keeping explicit overrides.
+            desktop = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                     env=dict(base, WINE_AUDIO_DRIVER="pulse", DROIDDECK_DESKTOP_PROGRAM="notepad.exe"),
+                                     text=True, capture_output=True, check=True)
+            self.assertEqual(desktop.stdout.strip(), "")
+            desktop_explicit = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                              env=dict(base, WINE_AUDIO_DRIVER="pulse",
+                                                       DROIDDECK_DESKTOP_PROGRAM="notepad.exe", PULSE_LATENCY_MSEC="77"),
+                                              text=True, capture_output=True, check=True)
+            self.assertEqual(desktop_explicit.stdout.strip(), "PULSE_LATENCY_MSEC=77")
+
+            # Non-launch verbs (getcompatpath) do not apply audio timing.
+            compat = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "getcompatpath"],
+                                    env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(compat.stdout.strip(), "")
+
+            # Returning to low-latency speakers clears the timing overrides on the next launch.
+            timing.write_text(json.dumps({"version": 1, "lowLatency": True, "env": {}}))
+            speakers = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                      env=dict(base, WINE_AUDIO_DRIVER="directaudio,pulse"),
+                                      text=True, capture_output=True, check=True)
+            self.assertEqual(speakers.stdout.strip(), "")
+
     def test_desktop_games_restart_on_the_gpu_with_steams_preloads_handed_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -3274,6 +3366,39 @@ class GameEnvironmentTest(unittest.TestCase):
                     subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
                     self.assertEqual(MODULE["game_id"](env), expected if expected != "*" else "2929927072")
                     self.assertEqual(target.read_text(), expected)
+
+    def test_a_mod_loader_beside_the_game_is_loaded_instead_of_wines_dll(self):
+        cases = (
+            (("doorstop_config.ini", "winhttp.dll"), "", "winhttp=n,b"),
+            (("MelonLoader/", "version.dll"), "", "version=n,b"),
+            (("UE4SS.dll", "dwmapi.dll"), "", "dwmapi=n,b"),
+            (("ue4ss/UE4SS.dll", "dwmapi.dll"), "", "dwmapi=n,b"),
+            (("plugin.asi", "DINPUT8.DLL"), "", "dinput8=n,b"),
+            (("scripts/plugin.asi", "winmm.dll"), "", "winmm=n,b"),
+            (("End/Binaries/Win64/End-Shipping.exe", "End/Binaries/Win64/UE4SS.dll", "End/Binaries/Win64/dwmapi.dll"), "", "dwmapi=n,b"),
+            (("End/Binaries/Win64/UE4SS.dll", "End/Binaries/Win64/dwmapi.dll"), "", ""),
+            (("backup/doorstop_config.ini", "winhttp.dll"), "", ""),
+            (("backup/plugin.asi", "winmm.dll"), "", ""),
+            (("doorstop_config.ini", "winhttp.dll"), "winhttp=b", ""),
+            (("doorstop_config.ini", "winhttp.dll"), "dxgi=n;*WinHttp.dll=b,n", ""),
+            (("doorstop_config.ini", "winhttp.dll", "version.dll"), "version=n", "winhttp=n,b"),
+            (("winhttp.dll", "version.dll", "dwmapi.dll", "dinput8.dll"), "", ""),
+            (("doorstop_config.ini",), "", ""),
+            (("doorstop_config.ini", "Tools/winhttp.dll"), "", ""),
+        )
+        for names, own, wanted in cases:
+            with self.subTest(names=names, own=own), tempfile.TemporaryDirectory() as root:
+                exe = Path(root) / "Game.exe"
+                exe.write_bytes(b"")
+                for name in names:
+                    path = Path(root) / name
+                    if name.endswith("/"):
+                        path.mkdir(parents=True)
+                    else:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(b"")
+                self.assertEqual(MODULE["mod_loader_overrides"](str(exe), own), wanted)
+        self.assertEqual(MODULE["mod_loader_overrides"]("/missing/Game.exe", ""), "")
 
     def test_engine_fixes_follow_the_games_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -7202,6 +7327,65 @@ class UnreadableRegistryTest(unittest.TestCase):
                         patch.dict(MODULE["main"].__globals__, stubs):
                     self.assertEqual(7, MODULE["main"]())
                 self.assertEqual({False: [inherited, own], True: kept}, seen)
+
+    def test_a_launch_starts_with_the_mod_loader_unless_the_player_chose_the_dll(self):
+        game = self.root / "modded"
+        game.mkdir()
+        for name in ("Game.exe", "winhttp.dll", "xinput1_3.dll", "doorstop_config.ini"):
+            (game / name).write_bytes(b"")
+        profile = self.root / ".config/droiddeck/game-environment.json"
+        profile.parent.mkdir(parents=True)
+        name = "WINEDLLOVERRIDES"
+        longest = "dxgi=b;" * 1170 + "x="
+        for inherited, shared, own, wanted in (
+                (None, {}, {}, ["winhttp=n,b"]), ("dxgi=n", {}, {}, ["dxgi=n", "winhttp=n,b"]), ("winhttp=b", {}, {}, ["winhttp=b"]),
+                (None, {}, {name: "winhttp=b"}, ["winhttp=b"]), ("winhttp=b", {}, {name: "dxgi=n"}, ["dxgi=n"]),
+                (None, {name: "winhttp=b"}, {name: "dxgi=n"}, ["dxgi=n"]), (None, {name: None}, {}, []), (None, {}, {name: None}, []),
+                (None, {name: None}, {name: "dxgi=n"}, ["dxgi=n", "winhttp=n,b"]),
+                (None, {name: 1}, {name: "dxgi=n"}, ["dxgi=n", "winhttp=n,b"]), (None, {name: longest}, {}, longest.split(";"))):
+            with self.subTest(inherited=inherited, shared=shared, own=own):
+                profile.write_text(json.dumps({"version": 1, "shared": shared, "games": {"42": own}}))
+                seen = []
+                stubs = launch_stubs({"win_components": lambda *args: "", "guard_registry": lambda *args, **kwargs: True,
+                                      "start": lambda command, env, *args: seen.append(env) or 7})
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": str(self.root / "compatdata/42")}
+                if inherited:
+                    environment["WINEDLLOVERRIDES"] = inherited
+                command = ["game-env", "/stock/proton", "waitforexitandrun", str(game / "Game.exe")]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual([entry for entry in seen[0].get("WINEDLLOVERRIDES", "").split(";") if entry and "tabtip" not in entry], wanted)
+
+    def test_the_mod_loader_is_looked_for_beside_the_executable_that_starts(self):
+        game = self.root / "protected"
+        (game / "Binaries").mkdir(parents=True)
+        (game / "EasyAntiCheat").mkdir()
+        (game / "EasyAntiCheat/settings.json").write_text(json.dumps({"executable": "Binaries/Game.exe"}))
+        for name in ("start_protected_game.exe", "Binaries/Game.exe", "Binaries/winhttp.dll", "Binaries/doorstop_config.ini"):
+            (game / name).write_bytes(b"")
+        for offline, wanted in (("1", True), ("0", False)):
+            with self.subTest(offline=offline):
+                seen = []
+                stubs = launch_stubs({"win_components": lambda *args: "", "guard_registry": lambda *args, **kwargs: True,
+                                      "offline_without_anticheat": MODULE["offline_without_anticheat"],
+                                      "start": lambda command, env, *args: seen.append(env) or 7})
+                environment = {"HOME": str(self.root), "SteamGameId": "42", "DROIDDECK_ANTICHEAT_OFFLINE": offline,
+                               "STEAM_COMPAT_DATA_PATH": str(self.root / "compatdata/42")}
+                command = ["game-env", "/stock/proton", "waitforexitandrun", str(game / "start_protected_game.exe")]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", command), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(7, MODULE["main"]())
+                self.assertEqual("winhttp=n,b" in seen[0].get("WINEDLLOVERRIDES", ""), wanted)
+
+    def test_a_companions_mod_loader_is_looked_for_beside_the_program_it_starts(self):
+        game = self.root / "companion"
+        (game / "bin").mkdir(parents=True)
+        for name in ("Game.exe", "bin/Launch.exe", "bin/winhttp.dll", "bin/doorstop_config.ini"):
+            (game / name).write_bytes(b"")
+        with patch.dict(MODULE["COMPANION_REPLACED"], {str(game / "bin/Launch.exe"): str(game / "Game.exe")}):
+            self.assertEqual("winhttp=n,b", MODULE["mod_loader_overrides"](str(game / "bin/Launch.exe"), ""))
+            self.assertEqual("", MODULE["mod_loader_overrides"](str(game / "Game.exe"), ""))
 
     def test_a_repair_another_launch_leaves_behind_is_finished_before_the_game_starts(self):
         for repairs, starts in ((True, ["guard", "components", "guard", "components", "keep", "start"]),

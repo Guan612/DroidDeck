@@ -1603,6 +1603,8 @@
     <string name="proton_remove_body">इस वर्शन पर सेट गेम को किसी और Proton पर बदलना होगा।</string>
     <string name="proton_install_now">अभी इंस्टॉल करें</string>
     <string name="proton_cancel_queued">पेंडिंग रद्द करें</string>
+    <string name="proton_auto_updates_title">Proton के अपने-आप अपडेट</string>
+    <string name="proton_auto_updates_hint">नए वर्शन बैकग्राउंड में डाउनलोड और इंस्टॉल होते हैं। खुद अपडेट करने के लिए इसे बंद करें।</string>
     <string name="pckb_android">Android कीबोर्ड</string>
     <string name="pckb_hide">छिपाएं  ✕</string>
     <string name="pckb_size">स्क्रीन पर आकार</string>
@@ -4064,6 +4066,8 @@
     <string name="setup_adb_pair">वायरलेस डीबगिंग</string>
     <string name="setup_adb_pair_hint">ऊपर दिए गए विकल्पों के लिए DroidDeck को Android की वायरलेस डीबगिंग से पेयर करता है। चाइल्ड-प्रोसेस सीमा बंद ही रहती है।</string>
     <string name="setup_adb_pair_button">पेयर करें</string>
+    <string name="setup_adb_pair_paired_hint">Android की वायरलेस डीबगिंग से पेयर है। यदि DroidDeck को Android के पेयर किए गए उपकरणों से हटा दिया गया हो, तो फिर से पेयर करें।</string>
+    <string name="setup_adb_pair_again_button">फिर से पेयर करें</string>
     <string name="epic_client_missing">इंस्टॉल नहीं है</string>
     <string name="epic_client_open">खोलें</string>
     <string name="epic_client_install">इंस्टॉल करें</string>
@@ -4114,6 +4118,7 @@
     <string name="stores_itch_update_replaced">डेवलपर ने इस बिल्ड को %1$s से बदल दिया है। क्या उस पर अपडेट करें?</string>
     <string name="xbox_filter_cloud">क्लाउड</string>
     <string name="stores_xbox_cloud_settings">क्लाउड सेटिंग्स</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud सेटिंग्स सहेजी नहीं जा सकीं</string>
     <string name="integration_title">Steam इंटीग्रेशन</string>
     <string name="integration_count">%2$d में से %1$d चालू</string>
     <string name="integration_set_up">सेट अप करें</string>

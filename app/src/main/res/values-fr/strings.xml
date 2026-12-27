@@ -1611,6 +1611,8 @@
     <string name="proton_remove_body">Les jeux configurés sur cette version devront passer à un autre Proton.</string>
     <string name="proton_install_now">Installer maintenant</string>
     <string name="proton_cancel_queued">Annuler la file d\'attente</string>
+    <string name="proton_auto_updates_title">Mises à jour automatiques de Proton</string>
+    <string name="proton_auto_updates_hint">Les nouvelles versions sont téléchargées et installées en arrière-plan. Désactivez pour mettre à jour manuellement.</string>
     <string name="pckb_android">Clavier Android</string>
     <string name="pckb_hide">Masquer ✕</string>
     <string name="pckb_size">Taille à l\'écran</string>
@@ -4099,6 +4101,8 @@
     <string name="setup_adb_pair">Débogage sans fil</string>
     <string name="setup_adb_pair_hint">Associe DroidDeck au débogage sans fil d\'Android pour les options ci-dessus. La limite des processus enfants reste désactivée.</string>
     <string name="setup_adb_pair_button">Associer</string>
+    <string name="setup_adb_pair_paired_hint">Associé au débogage sans fil d\'Android. Associez-le de nouveau si DroidDeck a été retiré des appareils associés d\'Android.</string>
+    <string name="setup_adb_pair_again_button">Réassocier</string>
     <string name="epic_client_missing">Non installé</string>
     <string name="epic_client_open">Ouvrir</string>
     <string name="epic_client_install">Installer</string>
@@ -4149,6 +4153,7 @@
     <string name="stores_itch_update_replaced">Le développeur a remplacé cette version par %1$s. Mettre à jour vers celle-ci ?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Paramètres cloud</string>
+    <string name="xbox_cloud_settings_save_failed">Impossible d’enregistrer les paramètres Xbox Cloud</string>
     <string name="integration_title">Intégration Steam</string>
     <string name="integration_count">%1$d sur %2$d activés</string>
     <string name="integration_set_up">Configurer</string>

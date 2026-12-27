@@ -1621,6 +1621,8 @@
     <string name="proton_remove_body">Hry nastavené na tuto verzi je nutné přepnout na jiný Proton.</string>
     <string name="proton_install_now">Instalovat nyní</string>
     <string name="proton_cancel_queued">Zrušit čekající</string>
+    <string name="proton_auto_updates_title">Automatické aktualizace Protonu</string>
+    <string name="proton_auto_updates_hint">Nové verze se stahují a instalují na pozadí. Vypněte, chcete-li aktualizovat ručně.</string>
     <string name="pckb_android">Klávesnice Androidu</string>
     <string name="pckb_hide">Skrýt ✕</string>
     <string name="pckb_size">Velikost na obrazovce</string>
@@ -4138,6 +4140,8 @@
     <string name="setup_adb_pair">Bezdrátové ladění</string>
     <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
     <string name="setup_adb_pair_button">Spárovat</string>
+    <string name="setup_adb_pair_paired_hint">Spárováno s Bezdrátovým laděním Androidu. Pokud byl DroidDeck odebrán ze spárovaných zařízení Androidu, spárujte ho znovu.</string>
+    <string name="setup_adb_pair_again_button">Spárovat znovu</string>
     <string name="epic_client_missing">Není nainstalováno</string>
     <string name="epic_client_open">Otevřít</string>
     <string name="epic_client_install">Instalovat</string>
@@ -4188,6 +4192,7 @@
     <string name="stores_itch_update_replaced">Vývojář nahradil tuto verzi souborem %1$s. Aktualizovat na ni?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Nastavení cloudu</string>
+    <string name="xbox_cloud_settings_save_failed">Nastavení služby Xbox Cloud se nepodařilo uložit</string>
     <string name="integration_title">Integrace se Steamem</string>
     <string name="integration_count">Zapnuto %1$d z %2$d</string>
     <string name="integration_set_up">Nastavit</string>
