@@ -117,12 +117,18 @@ object NpuFgGraph {
         runCatching { markerFile(context, arch).apply { parentFile?.mkdirs() }.writeText(text) }
     }
 
+    /** The native engine loads only the private copy, never the bundled files it was staged from. */
+    private fun runtimeReady(context: Context, arch: String): Boolean {
+        if (systemRuntime(context)) return true
+        if (runCatching { UpscaleComponent.npu() }.getOrNull() == null) return false
+        return runtimeVerified(context, arch)
+    }
+
     fun ready(context: Context): Boolean {
         val a = arch(context) ?: return false
-        if (!qnnReady(context)) return false
         val f = File(privateRoot(context), "$a/$MODEL")
         if (!f.isFile || f.length() != expectedSize(a)) return false
-        return systemRuntime(context) || runtimeVerified(context, a)
+        return runtimeReady(context, a)
     }
 
     fun refresh(context: Context) {
@@ -322,7 +328,7 @@ object NpuFgGraph {
         val a = arch(context) ?: return false
         val target = modelFile(context) ?: return false
         val modelPresent = target.isFile && target.length() == expectedSize(a)
-        if (!UpscaleComponent.ensureNpuFiles(context) || !qnnReady(context)) {
+        if (!runtimeReady(context, a) && (!UpscaleComponent.ensureNpuFiles(context) || !qnnReady(context))) {
             Log.w(TAG, "QNN files are not ready")
             return false
         }
