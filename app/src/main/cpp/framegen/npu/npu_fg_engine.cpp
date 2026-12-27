@@ -106,6 +106,8 @@ struct Config {
 };
 Config g_config;
 std::mutex g_config_mu;
+// QNN reads its runtime choice from the environment: loads never overlap, not even with a loader stop() left running.
+std::mutex g_load_mu;
 
 struct Engine;
 Engine *g_engine = nullptr;
@@ -519,28 +521,43 @@ struct Engine {
                 system_runtime = g_config.systemRuntime;
             }
 
-            setenv("DROIDDECK_UPSCALE_HTP_ARCH", arch, 1);
-            char nld[600];
-            snprintf(nld, sizeof nld, "%s/jni", dir);
-            setenv("DROIDDECK_UPSCALE_NATIVELIB_DIR", nld, 1);
-            setenv("DROIDDECK_UPSCALE_POWER", "balanced", 1);
-
-            char qnn_dir[600];
-            snprintf(qnn_dir, sizeof qnn_dir, "%s/fsr4", dir);
             wl_fsr4_qnn_multi_layout l{};
             wl_fsr4_qnn_multi *h = nullptr;
             char err[160] = "";
-            for (int attempt = 0; attempt < 3 && !h; attempt++) {
-                if (attempt) usleep(300000);
-                const bool use_system = (attempt % 2 == 0) == system_runtime;
-                setenv("DROIDDECK_UPSCALE_QNN_SYSTEM", use_system ? "1" : "0", 1);
-                l = wl_fsr4_qnn_multi_layout{};
-                h = wl_fsr4_qnn_multi_load(qnn_dir, graph, "balanced", &l);
-                if (!h) snprintf(err, sizeof err, "%s", wl_fsr4_qnn_last_error());
+            {
+                std::lock_guard<std::mutex> loadLock(g_load_mu);
+                setenv("DROIDDECK_UPSCALE_HTP_ARCH", arch, 1);
+                char nld[600];
+                snprintf(nld, sizeof nld, "%s/jni", dir);
+                setenv("DROIDDECK_UPSCALE_NATIVELIB_DIR", nld, 1);
+                setenv("DROIDDECK_UPSCALE_POWER", "balanced", 1);
+
+                char qnn_dir[600];
+                snprintf(qnn_dir, sizeof qnn_dir, "%s/fsr4", dir);
+                for (int attempt = 0; attempt < 3 && !h; attempt++) {
+                    if (attempt) {
+                        pthread_mutex_lock(&mu);
+                        const bool stopping = stopRequested;
+                        pthread_mutex_unlock(&mu);
+                        if (stopping) break;
+                        usleep(300000);
+                    }
+                    const bool use_system = (attempt % 2 == 0) == system_runtime;
+                    setenv("DROIDDECK_UPSCALE_QNN_SYSTEM", use_system ? "1" : "0", 1);
+                    l = wl_fsr4_qnn_multi_layout{};
+                    h = wl_fsr4_qnn_multi_load(qnn_dir, graph, "balanced", &l);
+                    if (!h) snprintf(err, sizeof err, "%s", wl_fsr4_qnn_last_error());
+                }
             }
 
             pthread_mutex_lock(&mu);
             loadBusy = false;
+            pthread_cond_broadcast(&cv);
+            if (stopRequested) {
+                pthread_mutex_unlock(&mu);
+                if (h) wl_fsr4_qnn_multi_free(h);
+                break;
+            }
             if (h) {
                 pendingHandle = h;
                 pendingLayout = l;
@@ -550,14 +567,6 @@ struct Engine {
                 snprintf(loadError, sizeof loadError, "%s", err);
                 logf("RIFE graph load failed (%s): %s", graph, loadError);
                 unavailable.store(true);
-            }
-            pthread_cond_broadcast(&cv);
-            if (stopRequested) {
-                wl_fsr4_qnn_multi *free_me = pendingHandle == h ? h : nullptr;
-                if (free_me) pendingHandle = nullptr;
-                pthread_mutex_unlock(&mu);
-                if (free_me) wl_fsr4_qnn_multi_free(free_me);
-                break;
             }
             pthread_mutex_unlock(&mu);
         }
@@ -582,17 +591,24 @@ struct Engine {
         return true;
     }
 
-    void joinWorker() {
-        if (!workerStarted) return;
+    bool joinWorker() {
+        if (!workerStarted) return true;
         pthread_mutex_lock(&mu);
         stopRequested = true;
         pthread_cond_broadcast(&cv);
+        const bool loading = loadBusy;
         wl_fsr4_qnn_multi *pending = pendingHandle;
         pendingHandle = nullptr;
         pthread_mutex_unlock(&mu);
-        pthread_join(worker, nullptr);
         workerStarted = false;
         if (pending) wl_fsr4_qnn_multi_free(pending);
+        if (!loading) {
+            pthread_join(worker, nullptr);
+            return true;
+        }
+        // The loader frees its own graph and exits; until then only it may touch this engine.
+        pthread_detach(worker);
+        return false;
     }
 
     void execLoop() {
@@ -1110,12 +1126,17 @@ void stop() {
     if (!e) return;
     g_engine = nullptr;
     e->started.store(false);
-    e->joinWorker();
+    const bool loaderGone = e->joinWorker();
     if (e->stopExecWorker()) {
         logf("NPU execution did not return; keeping its runtime until the app exits");
         return;
     }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
+    if (!loaderGone) {
+        e->releaseVulkan(true);
+        logf("RIFE graph still loading; its engine stays until the loader returns");
+        return;
+    }
     if (!e->releaseVulkan(true)) {
         logf("device wait failed; leaving NPU frame generation resources until device teardown");
         delete e;
@@ -1129,14 +1150,15 @@ void deviceLost() {
     if (!e) return;
     g_engine = nullptr;
     e->started.store(false);
-    e->joinWorker();
+    const bool loaderGone = e->joinWorker();
     if (e->stopExecWorker()) {
         logf("NPU execution did not return; keeping its runtime until the app exits");
         return;
     }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     // Vulkan resources belong to the lost device; leave them for the device teardown.
-    delete e;
+    if (!loaderGone) logf("RIFE graph still loading; its engine stays until the loader returns");
+    else delete e;
 }
 
 bool capsOk() { return true; }
