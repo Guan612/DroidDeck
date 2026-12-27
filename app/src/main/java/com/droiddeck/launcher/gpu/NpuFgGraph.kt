@@ -126,15 +126,18 @@ object NpuFgGraph {
     }
 
     fun refresh(context: Context) {
-        while (true) {
-            val before = mutableState.value
-            if (before is State.Downloading) return
-            val next = when {
-                ready(context) -> State.Ready
-                before is State.Failed -> before
-                else -> State.Missing
+        synchronized(lock) {
+            // Install progress is published without this lock.
+            while (true) {
+                val before = mutableState.value
+                if (before is State.Downloading) return
+                val next = when {
+                    ready(context) -> State.Ready
+                    before is State.Failed -> before
+                    else -> State.Missing
+                }
+                if (mutableState.compareAndSet(before, next)) return
             }
-            if (mutableState.compareAndSet(before, next)) return
         }
     }
 
@@ -285,17 +288,22 @@ object NpuFgGraph {
             if (mutableState.value !is State.Downloading) mutableState.value = State.Missing
             return
         }
-        if (ready(app)) {
+        val install = synchronized(lock) {
+            if (busy) return
+            if (ready(app)) {
+                mutableState.value = State.Ready
+                false
+            } else {
+                busy = true
+                mutableState.value = State.Downloading(0f)
+                true
+            }
+        }
+        if (!install) {
             val a = arch(app)
             if (a != null && fallbackNeeded(app, a)) startFallback(app)
-            mutableState.value = State.Ready
             return
         }
-        synchronized(lock) {
-            if (busy) return
-            busy = true
-        }
-        mutableState.value = State.Downloading(0f)
         Thread({
             val result = runCatching { install(app) }
             val state = result.fold(
