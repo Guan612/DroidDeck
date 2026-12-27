@@ -156,6 +156,7 @@ struct Engine {
     pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
     bool stopRequested = false, wantLoad = false, loadBusy = false, loaded = false;
+    bool workerExited = false, workerOwnsEngine = false;
     wl_fsr4_qnn_multi *pendingHandle = nullptr;
     wl_fsr4_qnn_multi_layout pendingLayout{};
     char loadError[160] = "";
@@ -570,6 +571,20 @@ struct Engine {
             }
             pthread_mutex_unlock(&mu);
         }
+        pthread_mutex_lock(&mu);
+        workerExited = true;
+        const bool owns = workerOwnsEngine;
+        pthread_mutex_unlock(&mu);
+        if (owns) delete this;
+    }
+
+    // With the loader detached, whichever of stop() and the loader finishes last frees the engine.
+    void releaseAfterLoader() {
+        pthread_mutex_lock(&mu);
+        const bool exited = workerExited;
+        if (!exited) workerOwnsEngine = true;
+        pthread_mutex_unlock(&mu);
+        if (exited) delete this;
     }
 
     static void *workerEntry(void *arg) {
@@ -1134,7 +1149,8 @@ void stop() {
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     if (!loaderGone) {
         e->releaseVulkan(true);
-        logf("RIFE graph still loading; its engine stays until the loader returns");
+        logf("RIFE graph still loading; its engine goes with the loader");
+        e->releaseAfterLoader();
         return;
     }
     if (!e->releaseVulkan(true)) {
@@ -1157,8 +1173,8 @@ void deviceLost() {
     }
     if (e->qnn) { wl_fsr4_qnn_multi_free(e->qnn); e->qnn = nullptr; }
     // Vulkan resources belong to the lost device; leave them for the device teardown.
-    if (!loaderGone) logf("RIFE graph still loading; its engine stays until the loader returns");
-    else delete e;
+    if (loaderGone) delete e;
+    else e->releaseAfterLoader();
 }
 
 bool capsOk() { return true; }
