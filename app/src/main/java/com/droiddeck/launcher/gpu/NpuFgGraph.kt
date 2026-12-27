@@ -126,11 +126,15 @@ object NpuFgGraph {
     }
 
     fun refresh(context: Context) {
-        if (mutableState.value is State.Downloading) return
-        mutableState.value = when {
-            ready(context) -> State.Ready
-            mutableState.value is State.Failed -> mutableState.value
-            else -> State.Missing
+        while (true) {
+            val before = mutableState.value
+            if (before is State.Downloading) return
+            val next = when {
+                ready(context) -> State.Ready
+                before is State.Failed -> before
+                else -> State.Missing
+            }
+            if (mutableState.compareAndSet(before, next)) return
         }
     }
 
@@ -298,8 +302,10 @@ object NpuFgGraph {
                 onSuccess = { ok -> if (ok) State.Ready else State.Failed(Downloader.lastFailure() ?: "NPU model not installed") },
                 onFailure = { State.Failed(it.message ?: it.javaClass.simpleName) },
             )
-            synchronized(lock) { busy = false }
-            mutableState.value = state
+            synchronized(lock) {
+                busy = false
+                mutableState.value = state
+            }
             if (state is State.Failed) Log.w(TAG, "NPU frame generation model failed: ${state.message}")
         }, "npu-fg-model").start()
     }
